@@ -60,7 +60,15 @@ Windows 上若工程父目录含中文字符，部分 Gradle Test Worker 版本�
 - JVM 单元测试 7/7：时间转换、输入校验和裁剪后时长计算。
 - Android Lint：通过，无报错。
 - Debug APK 和仪器测试 APK：编译成功。
-- GitHub Actions API 35 仪器测试将在每次推送时运行；发布说明记录对应 Run 和最终 APK SHA-256。
+- Android API 35 模拟器仪器测试 6/6：M4A 另存和安全替换、MP3 无损帧裁剪、WAV 转 M4A、MP3/WAV 格式识别，以及 VIEW/EDIT/SEND 系统入口全部通过。
+- GitHub Actions 记录：[Android quality #30159864594](https://github.com/qiontoo/m4a-trimmer-android/actions/runs/30159864594)。
+- 最终 APK 未声明 `INTERNET`、`ACCESS_NETWORK_STATE` 或存储权限。
+
+本地 Debug APK SHA-256：
+
+```text
+B51E36B438C5D7AF06AF629F74A31D20F327571EAB35293F181256B70796AFCC
+```
 
 ## 同步
 
