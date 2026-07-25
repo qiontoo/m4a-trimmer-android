@@ -28,7 +28,9 @@ app/build/outputs/apk/debug/app-debug.apk
 
 “保存为新文件”是默认方式。“替换原文件”只有在格式无需转码、Storage Access Framework 确认提供方允许写入时才可选择，并要求二次确认。需要转为 M4A/AAC 的输入只能另存，避免把 M4A 内容写回 `.wav`、`.flac` 等原扩展名。
 
-替换过程依次执行：缓存备份原文件、生成裁剪临时文件、使用 `MediaCodec` 完整解码临时文件、校验时长误差不超过 1 秒、写回原 URI、再次完整解码验证、删除备份。写回或最终验证失败时会立即尝试用缓存备份恢复，并验证恢复结果。临时结果验证成功前不会删除、清空或覆盖原文件。
+替换过程依次执行：缓存备份原文件、生成裁剪临时文件、使用 `MediaCodec` 完整解码临时文件、校验时长误差不超过 1 秒、写回原 URI、回读最终文件并比对字节数与 SHA-256、检查音频轨道和时长、删除备份。由于最终文件必须与已经完整解码的临时结果逐字节一致，因此无需对同一音频重复完整解码。写回或最终验证失败时会立即尝试用缓存备份恢复，并对恢复文件执行同样的字节一致性、音轨和时长验证。临时结果验证成功前不会删除、清空或覆盖原文件。
+
+复制和校验使用 256 KiB 缓冲区，处理进度按阶段显示稳定的 `0%`～`100%`，并限制为每变化 1% 更新一次，减少长音频处理时的界面刷新开销。
 
 ## 已知限制
 
@@ -51,23 +53,22 @@ app/build/outputs/apk/debug/app-debug.apk
 
 Windows 上若工程父目录含中文字符，部分 Gradle Test Worker 版本会错误编码测试类路径。`scripts/sync.ps1` 会自动建立临时 ASCII 盘符映射后构建；也可手动用 `subst` 映射后运行上述命令，源码位置不会改变。
 
-仪器测试使用项目内 6 秒 M4A、MP3 和 WAV 测试音频，验证 M4A 另存、安全替换、MP3 无损帧裁剪、WAV 转 M4A、格式识别，以及 VIEW/EDIT/SEND 系统入口。媒体输出均执行完整解码和时长误差校验。
+仪器测试使用项目内 6 秒 M4A、MP3 和 WAV 测试音频，验证 M4A 另存、安全替换、MP3 无损帧裁剪、WAV 转 M4A、格式识别、最终文件哈希拒绝篡改，以及 VIEW/EDIT/SEND 系统入口。裁剪临时结果执行完整解码和时长误差校验，最终文件执行逐字节一致性、音轨和时长校验。
 
 ### 实际验证结果
 
-2026-07-25 v1.1.0 本地已实际运行并通过：
+2026-07-25 v1.1.1 本地已实际运行并通过：
 
 - JVM 单元测试 7/7：时间转换、输入校验和裁剪后时长计算。
 - Android Lint：通过，无报错。
-- Debug APK 和仪器测试 APK：编译成功。
-- Android API 35 模拟器仪器测试 6/6：M4A 另存和安全替换、MP3 无损帧裁剪、WAV 转 M4A、MP3/WAV 格式识别，以及 VIEW/EDIT/SEND 系统入口全部通过。
-- GitHub Actions 记录：[Android quality #30159864594](https://github.com/qiontoo/m4a-trimmer-android/actions/runs/30159864594)。
+- Debug APK 和包含 7 项测试的仪器测试 APK：编译成功。
+- v1.1.1 的 Android API 35 模拟器仪器测试将在本次提交推送后运行；上一版 6/6 基线记录为 [Android quality #30159864594](https://github.com/qiontoo/m4a-trimmer-android/actions/runs/30159864594)。
 - 最终 APK 未声明 `INTERNET`、`ACCESS_NETWORK_STATE` 或存储权限。
 
 本地 Debug APK SHA-256：
 
 ```text
-B51E36B438C5D7AF06AF629F74A31D20F327571EAB35293F181256B70796AFCC
+09F74239B20CDEA1D17821A0CB02A0EACBAF80DCFA57DED3301F6622837B4E6C
 ```
 
 ## 同步

@@ -8,6 +8,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import cc.qint.m4atrimmer.model.ProcessingStage
 import cc.qint.m4atrimmer.model.AudioInfo
 import cc.qint.m4atrimmer.model.AudioProcessingKind
+import cc.qint.m4atrimmer.model.ProcessProgress
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
@@ -15,6 +16,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.RandomAccessFile
+import java.security.MessageDigest
 
 @RunWith(AndroidJUnit4::class)
 class AudioProcessingInstrumentedTest {
@@ -31,7 +34,7 @@ class AudioProcessingInstrumentedTest {
                 createNewFile()
             }
             val processor = AudioFileProcessor(context.contentResolver, context.cacheDir, context)
-            val stages = mutableListOf<ProcessingStage>()
+            val updates = mutableListOf<ProcessProgress>()
 
             val result = processor.saveAsNew(
                 audioInfo = audioInfo(source, AudioProcessingKind.AAC_STREAM_COPY, "m4a", "audio/mp4"),
@@ -39,12 +42,15 @@ class AudioProcessingInstrumentedTest {
                 outputName = output.name,
                 removeDurationUs = 2_000_000L,
                 expectedDurationUs = 4_000_000L,
-            ) { stages += it.stage }
+            ) { updates += it }
 
             assertFalse(result.replacedOriginal)
             assertTrue(output.length() > 0L)
+            val stages = updates.map { it.stage }
             assertTrue(stages.contains(ProcessingStage.TRIMMING))
             assertTrue(stages.contains(ProcessingStage.VERIFYING_FINAL))
+            assertDeterminateProgress(updates, ProcessingStage.VERIFYING_TEMP)
+            assertDeterminateProgress(updates, ProcessingStage.VERIFYING_FINAL)
             AudioVerifier(context.contentResolver).verify(uriFor(output), 4_000_000L)
         }
     }
@@ -55,21 +61,51 @@ class AudioProcessingInstrumentedTest {
             val source = copyFixture("replace-source.m4a")
             val originalLength = source.length()
             val processor = AudioFileProcessor(context.contentResolver, context.cacheDir, context)
-            val stages = mutableListOf<ProcessingStage>()
+            val updates = mutableListOf<ProcessProgress>()
 
             val result = processor.replaceOriginal(
                 audioInfo = audioInfo(source, AudioProcessingKind.AAC_STREAM_COPY, "m4a", "audio/mp4"),
                 originalDurationUs = 6_000_000L,
                 removeDurationUs = 2_000_000L,
                 expectedDurationUs = 4_000_000L,
-            ) { stages += it.stage }
+            ) { updates += it }
 
             assertTrue(result.replacedOriginal)
             assertTrue(source.length() in 1 until originalLength)
+            val stages = updates.map { it.stage }
             assertTrue(stages.indexOf(ProcessingStage.VERIFYING_TEMP) < stages.indexOf(ProcessingStage.WRITING_ORIGINAL))
             assertTrue(stages.contains(ProcessingStage.VERIFYING_FINAL))
+            assertDeterminateProgress(updates, ProcessingStage.VERIFYING_TEMP)
+            assertDeterminateProgress(updates, ProcessingStage.VERIFYING_FINAL)
             assertFalse(context.cacheDir.listFiles().orEmpty().any { it.name.startsWith("original-backup-") })
             AudioVerifier(context.contentResolver).verify(uriFor(source), 4_000_000L)
+        }
+    }
+
+    @Test
+    fun rejectsFinalFileWhenBytesDifferFromVerifiedResult() {
+        runBlocking {
+            val verified = copyFixture("checksum-verified.m4a")
+            val finalFile = copyFixture("checksum-final.m4a")
+            val expectedSha256 = MessageDigest.getInstance("SHA-256").digest(verified.readBytes())
+            RandomAccessFile(finalFile, "rw").use { file ->
+                file.seek(finalFile.length() - 1L)
+                val original = file.readByte().toInt()
+                file.seek(finalFile.length() - 1L)
+                file.writeByte(original xor 0x01)
+            }
+
+            val error = runCatching {
+                AudioVerifier(context.contentResolver).verifyExactCopy(
+                    uri = uriFor(finalFile),
+                    expectedDurationUs = 6_000_000L,
+                    expectedSizeBytes = verified.length(),
+                    expectedSha256 = expectedSha256,
+                ) { }
+            }.exceptionOrNull()
+
+            assertTrue(error is ProcessingException)
+            assertTrue(error?.message?.contains("不一致") == true)
         }
     }
 
@@ -194,6 +230,17 @@ class AudioProcessingInstrumentedTest {
         outputMimeType = outputMimeType,
         canReplace = kind != AudioProcessingKind.TRANSCODE_TO_M4A,
     )
+
+    private fun assertDeterminateProgress(
+        updates: List<ProcessProgress>,
+        stage: ProcessingStage,
+    ) {
+        val values = updates.filter { it.stage == stage }.map { it.fraction }
+        assertTrue("Missing progress for $stage", values.isNotEmpty())
+        assertTrue("Invalid progress for $stage", values.all { it in 0f..1f })
+        assertEquals(0f, values.first(), 0.001f)
+        assertEquals(1f, values.last(), 0.001f)
+    }
 
     private fun uriFor(file: File) = FileProvider.getUriForFile(context, authority, file).also {
         context.grantUriPermission(

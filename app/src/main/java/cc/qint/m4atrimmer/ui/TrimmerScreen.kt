@@ -53,6 +53,7 @@ import cc.qint.m4atrimmer.model.AudioInfo
 import cc.qint.m4atrimmer.model.OutputMode
 import cc.qint.m4atrimmer.model.UiMessage
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -189,15 +190,23 @@ fun TrimmerScreen(
                         color = MaterialTheme.colorScheme.primaryContainer,
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(progress.stage.label, fontWeight = FontWeight.Medium)
-                            if (progress.fraction != null) {
-                                LinearProgressIndicator(
-                                    progress = { progress.fraction },
-                                    modifier = Modifier.fillMaxWidth(),
+                            val fraction = progress.fraction.coerceIn(0f, 1f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(progress.stage.label, fontWeight = FontWeight.Medium)
+                                Text(
+                                    "${(fraction * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
-                            } else {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             if (progress.stage.cancellable) {
                                 OutlinedButton(
                                     onClick = viewModel::cancelProcessing,

@@ -42,7 +42,7 @@ enum class ProcessingStage(val label: String, val cancellable: Boolean) {
 
 data class ProcessProgress(
     val stage: ProcessingStage,
-    val fraction: Float?,
+    val fraction: Float,
 )
 
 data class ProcessResult(

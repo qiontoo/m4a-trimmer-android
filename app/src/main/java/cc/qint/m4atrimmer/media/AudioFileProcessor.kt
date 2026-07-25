@@ -16,6 +16,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
+import kotlin.math.roundToInt
 
 class AudioFileProcessor(
     private val resolver: ContentResolver,
@@ -35,27 +37,40 @@ class AudioFileProcessor(
         val temp = File.createTempFile("trimmed-", ".${audioInfo.outputExtension}", cacheDir)
         var completed = false
         try {
-            onProgress(ProcessProgress(ProcessingStage.PREPARING, null))
-            onProgress(ProcessProgress(ProcessingStage.TRIMMING, 0f))
+            onProgress(ProcessProgress(ProcessingStage.PREPARING, 0f))
+            val reportTrimming = stageProgress(ProcessingStage.TRIMMING, onProgress)
+            reportTrimming(0f)
             trimmer.trim(
                 audioInfo.uri,
                 temp,
                 audioInfo.processingKind,
                 removeDurationUs,
-            ) { fraction ->
-                onProgress(ProcessProgress(ProcessingStage.TRIMMING, fraction))
-            }
+                onProgress = reportTrimming,
+            )
 
-            onProgress(ProcessProgress(ProcessingStage.VERIFYING_TEMP, null))
-            verifier.verify(temp, expectedDurationUs)
+            val reportTempVerification = stageProgress(ProcessingStage.VERIFYING_TEMP, onProgress)
+            reportTempVerification(0f)
+            verifier.verify(temp, expectedDurationUs, reportTempVerification)
             currentCoroutineContext().ensureActive()
 
-            onProgress(ProcessProgress(ProcessingStage.WRITING_OUTPUT, 0f))
-            copyFileToUri(temp, destinationUri, cancellable = true) { fraction ->
-                onProgress(ProcessProgress(ProcessingStage.WRITING_OUTPUT, fraction))
-            }
-            onProgress(ProcessProgress(ProcessingStage.VERIFYING_FINAL, null))
-            val finalVerification = verifier.verify(destinationUri, expectedDurationUs)
+            val reportWriting = stageProgress(ProcessingStage.WRITING_OUTPUT, onProgress)
+            reportWriting(0f)
+            val expectedSha256 = copyFileToUri(
+                source = temp,
+                uri = destinationUri,
+                cancellable = true,
+                calculateSha256 = true,
+                onProgress = reportWriting,
+            ) ?: throw ProcessingException("无法计算裁剪结果校验值")
+            val reportFinalVerification = stageProgress(ProcessingStage.VERIFYING_FINAL, onProgress)
+            reportFinalVerification(0f)
+            val finalVerification = verifier.verifyExactCopy(
+                uri = destinationUri,
+                expectedDurationUs = expectedDurationUs,
+                expectedSizeBytes = temp.length(),
+                expectedSha256 = expectedSha256,
+                onProgress = reportFinalVerification,
+            )
             completed = true
             ProcessResult(
                 destinationUri,
@@ -85,34 +100,46 @@ class AudioFileProcessor(
         var finalVerified = false
         var originalTouched = false
         try {
-            onProgress(ProcessProgress(ProcessingStage.BACKING_UP, 0f))
-            copyUriToFile(audioInfo.uri, backup) { fraction ->
-                onProgress(ProcessProgress(ProcessingStage.BACKING_UP, fraction))
-            }
+            val reportBackup = stageProgress(ProcessingStage.BACKING_UP, onProgress)
+            reportBackup(0f)
+            copyUriToFile(audioInfo.uri, backup, reportBackup)
 
-            onProgress(ProcessProgress(ProcessingStage.TRIMMING, 0f))
+            val reportTrimming = stageProgress(ProcessingStage.TRIMMING, onProgress)
+            reportTrimming(0f)
             trimmer.trim(
                 backup,
                 temp,
                 audioInfo.processingKind,
                 removeDurationUs,
-            ) { fraction ->
-                onProgress(ProcessProgress(ProcessingStage.TRIMMING, fraction))
-            }
-            onProgress(ProcessProgress(ProcessingStage.VERIFYING_TEMP, null))
-            verifier.verify(temp, expectedDurationUs)
+                onProgress = reportTrimming,
+            )
+            val reportTempVerification = stageProgress(ProcessingStage.VERIFYING_TEMP, onProgress)
+            reportTempVerification(0f)
+            verifier.verify(temp, expectedDurationUs, reportTempVerification)
             currentCoroutineContext().ensureActive()
-            onProgress(ProcessProgress(ProcessingStage.WRITING_ORIGINAL, 0f))
+            val reportWriting = stageProgress(ProcessingStage.WRITING_ORIGINAL, onProgress)
+            reportWriting(0f)
             currentCoroutineContext().ensureActive()
 
             withContext(NonCancellable) {
                 try {
                     originalTouched = true
-                    copyFileToUri(temp, audioInfo.uri, cancellable = false) { fraction ->
-                        onProgress(ProcessProgress(ProcessingStage.WRITING_ORIGINAL, fraction))
-                    }
-                    onProgress(ProcessProgress(ProcessingStage.VERIFYING_FINAL, null))
-                    val finalVerification = verifier.verify(audioInfo.uri, expectedDurationUs)
+                    val expectedSha256 = copyFileToUri(
+                        source = temp,
+                        uri = audioInfo.uri,
+                        cancellable = false,
+                        calculateSha256 = true,
+                        onProgress = reportWriting,
+                    ) ?: throw ProcessingException("无法计算裁剪结果校验值")
+                    val reportFinalVerification = stageProgress(ProcessingStage.VERIFYING_FINAL, onProgress)
+                    reportFinalVerification(0f)
+                    val finalVerification = verifier.verifyExactCopy(
+                        uri = audioInfo.uri,
+                        expectedDurationUs = expectedDurationUs,
+                        expectedSizeBytes = temp.length(),
+                        expectedSha256 = expectedSha256,
+                        onProgress = reportFinalVerification,
+                    )
                     finalVerified = true
                     backup.delete()
                     ProcessResult(
@@ -123,10 +150,23 @@ class AudioFileProcessor(
                         true,
                     )
                 } catch (writeError: Exception) {
-                    onProgress(ProcessProgress(ProcessingStage.RESTORING, null))
+                    val reportRestore = stageProgress(ProcessingStage.RESTORING, onProgress)
+                    reportRestore(0f)
                     val restoreError = runCatching {
-                        copyFileToUri(backup, audioInfo.uri, cancellable = false) { }
-                        verifier.verify(audioInfo.uri, originalDurationUs)
+                        val backupSha256 = copyFileToUri(
+                            source = backup,
+                            uri = audioInfo.uri,
+                            cancellable = false,
+                            calculateSha256 = true,
+                            onProgress = { fraction -> reportRestore(fraction * 0.75f) },
+                        ) ?: throw ProcessingException("无法计算原文件备份校验值")
+                        verifier.verifyExactCopy(
+                            uri = audioInfo.uri,
+                            expectedDurationUs = originalDurationUs,
+                            expectedSizeBytes = backup.length(),
+                            expectedSha256 = backupSha256,
+                            onProgress = { fraction -> reportRestore(0.75f + fraction * 0.25f) },
+                        )
                     }.exceptionOrNull()
                     if (restoreError == null) {
                         backup.delete()
@@ -156,7 +196,13 @@ class AudioFileProcessor(
         val input = resolver.openInputStream(uri) ?: throw ProcessingException("无法读取原文件")
         input.use { source ->
             FileOutputStream(target, false).use { destination ->
-                copyStream(source, destination, length, cancellable = true, onProgress)
+                copyStream(
+                    input = source,
+                    output = destination,
+                    totalBytes = length,
+                    cancellable = true,
+                    onProgress = onProgress,
+                )
             }
         }
     }
@@ -165,19 +211,22 @@ class AudioFileProcessor(
         source: File,
         uri: Uri,
         cancellable: Boolean,
+        calculateSha256: Boolean = false,
         onProgress: (Float) -> Unit,
-    ) {
+    ): ByteArray? {
         val descriptor = try {
             resolver.openFileDescriptor(uri, "rwt")
         } catch (error: Exception) {
             throw ProcessingException("存储提供方不允许写入目标文件", error)
         } ?: throw ProcessingException("无法打开目标文件进行写入")
+        val digest = if (calculateSha256) MessageDigest.getInstance(SHA_256) else null
         FileInputStream(source).use { input ->
             ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
-                copyStream(input, output, source.length(), cancellable, onProgress)
+                copyStream(input, output, source.length(), cancellable, digest, onProgress)
                 output.fd.sync()
             }
         }
+        return digest?.digest()
     }
 
     private suspend fun copyStream(
@@ -185,19 +234,40 @@ class AudioFileProcessor(
         output: java.io.OutputStream,
         totalBytes: Long,
         cancellable: Boolean,
+        digest: MessageDigest? = null,
         onProgress: (Float) -> Unit,
     ) {
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val buffer = ByteArray(COPY_BUFFER_SIZE)
         var copied = 0L
         while (true) {
             if (cancellable) currentCoroutineContext().ensureActive()
             val count = input.read(buffer)
             if (count < 0) break
             output.write(buffer, 0, count)
+            digest?.update(buffer, 0, count)
             copied += count
             if (totalBytes > 0L) onProgress((copied.toFloat() / totalBytes).coerceIn(0f, 1f))
         }
         output.flush()
         onProgress(1f)
+    }
+
+    private fun stageProgress(
+        stage: ProcessingStage,
+        onProgress: (ProcessProgress) -> Unit,
+    ): (Float) -> Unit {
+        var lastPercent = -1
+        return { fraction ->
+            val percent = (fraction.coerceIn(0f, 1f) * 100f).roundToInt()
+            if (percent != lastPercent) {
+                lastPercent = percent
+                onProgress(ProcessProgress(stage, percent / 100f))
+            }
+        }
+    }
+
+    private companion object {
+        const val COPY_BUFFER_SIZE = 256 * 1024
+        const val SHA_256 = "SHA-256"
     }
 }
