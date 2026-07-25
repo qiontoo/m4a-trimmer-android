@@ -48,6 +48,22 @@ Windows 上若工程父目录含中文字符，部分 Gradle Test Worker 版本�
 
 仪器测试使用项目内 6 秒 AAC-LC/M4A 测试音频，重复验证另存为和替换原文件流程，包括临时文件完整解码、写回顺序、最终文件完整解码及缓存备份清理。
 
+### 实际验证结果
+
+2026-07-25 已实际运行并通过：
+
+- JVM 单元测试 7/7：时间转换、输入校验和裁剪后时长计算。
+- Android Lint：通过，无报错。
+- Debug APK 和仪器测试 APK：编译成功。
+- Android API 35 模拟器仪器测试 2/2：6 秒 AAC-LC/M4A 删除开头 2 秒后另存为新文件，以及按安全顺序替换原文件；两个结果均完成解码和时长校验。
+- GitHub Actions 记录：[Android quality #30157511112](https://github.com/qiontoo/m4a-trimmer-android/actions/runs/30157511112)。
+
+本地 Debug APK SHA-256：
+
+```text
+E658DD8DA8D66F2B184AB96E182EA01998C86E0B048F3F5D21CDDE7238E0F7AC
+```
+
 ## 同步
 
 仓库配置了 `.githooks/post-commit`，本机启用 `core.hooksPath=.githooks` 后每次提交会自动推送到 GitHub。也可运行：
