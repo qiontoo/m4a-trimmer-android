@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import cc.qint.m4atrimmer.model.ProcessingStage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
@@ -15,6 +16,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class AudioProcessingInstrumentedTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val testContext = InstrumentationRegistry.getInstrumentation().context
     private val authority = "${context.packageName}.files"
 
     @Test
@@ -71,7 +73,7 @@ class AudioProcessingInstrumentedTest {
 
     private fun copyFixture(name: String): File {
         val target = File(context.cacheDir, name)
-        context.assets.open("test-tone-6s.m4a").use { input ->
+        testContext.assets.open("test-tone-6s.m4a").use { input ->
             target.outputStream().use(input::copyTo)
         }
         return target
