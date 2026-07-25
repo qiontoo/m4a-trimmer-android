@@ -27,7 +27,7 @@ class AudioVerifier(private val resolver: ContentResolver) {
         var codec: MediaCodec? = null
         try {
             extractor.configureSource()
-            val track = extractor.findAacTrack()
+            val track = extractor.findAudioTrack()
             val format = extractor.getTrackFormat(track.index)
             val declaredDurationUs = format.getLongOrZero(MediaFormat.KEY_DURATION)
             extractor.selectTrack(track.index)

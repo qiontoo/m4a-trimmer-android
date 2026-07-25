@@ -47,7 +47,10 @@ class M4aTrimmer(private val resolver: ContentResolver) {
         var muxerStarted = false
         try {
             extractor.configureSource()
-            val aacTrack = extractor.findAacTrack()
+            val aacTrack = extractor.findAudioTrack()
+            if (aacTrack.mimeType !in setOf("audio/mp4a-latm", "audio/aac")) {
+                throw ProcessingException("所选音轨不是 AAC 编码")
+            }
             val sourceFormat = extractor.getTrackFormat(aacTrack.index)
             val totalDurationUs = sourceFormat.getLongOrZero(MediaFormat.KEY_DURATION)
             if (removeDurationUs <= 0L || removeDurationUs >= totalDurationUs) {

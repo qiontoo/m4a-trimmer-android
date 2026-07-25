@@ -1,6 +1,6 @@
-# M4A 音频裁剪
+# 音频裁剪
 
-一款完全离线的 Android M4A/AAC 开头裁剪工具。使用 Kotlin、Jetpack Compose、Material 3、`MediaExtractor`、`MediaMuxer` 和 `MediaCodec`，最低支持 Android 8.0（API 26）。
+一款完全离线的 Android 音频开头裁剪工具。使用 Kotlin、Jetpack Compose、Material 3、Android 原生媒体组件和 Media3 Transformer，最低支持 Android 8.0（API 26）。应用不包含网络权限、广告、统计或账号系统。
 
 ## 安装
 
@@ -16,21 +16,26 @@ app/build/outputs/apk/debug/app-debug.apk
 
 ## 支持格式
 
-- 输入：扩展名为 `.m4a`，且容器中包含 AAC 音频轨道。
-- 输出：只包含 AAC 音频轨道的 M4A 文件。
-- 裁剪时直接复制 AAC 压缩采样，不重新编码，不降低音质。
-- 不复制输入中的视频轨道、封面视频轨道或其他非音频轨道。
+- M4A/M4B 中的 AAC：使用 `MediaExtractor` 和 `MediaMuxer` 直接复制 AAC 压缩采样，输出 M4A，不重新编码。
+- MP3：直接复制裁剪点之后的 MP3 压缩帧，输出 MP3，不重新编码。
+- WAV/PCM、FLAC、OGG/Vorbis、Opus、AMR 及其他系统可解码音频：裁剪并转为 M4A/AAC。具体可用格式取决于设备自带的媒体解码器。
+- 只处理第一个可用音频轨道，不复制视频轨道、封面视频轨道或其他非音频轨道。
+- DRM 加密、损坏文件、无音频轨道或系统无法解码的格式不受支持，应用会显示具体中文错误。
+
+文件选择器使用 Storage Access Framework 并允许显示所有文件，再由应用读取真实音轨判断格式，避免存储提供方标错 MIME 类型时隐藏 M4A/MP3。应用也注册为音频的“打开方式”“编辑方式”和“分享至”目标，可从文件管理器直接进入裁剪。
 
 ## 安全机制
 
-“保存为新文件”是默认方式。“替换原文件”只有在 Storage Access Framework 确认提供方允许写入时才可选择，并要求二次确认。
+“保存为新文件”是默认方式。“替换原文件”只有在格式无需转码、Storage Access Framework 确认提供方允许写入时才可选择，并要求二次确认。需要转为 M4A/AAC 的输入只能另存，避免把 M4A 内容写回 `.wav`、`.flac` 等原扩展名。
 
 替换过程依次执行：缓存备份原文件、生成裁剪临时文件、使用 `MediaCodec` 完整解码临时文件、校验时长误差不超过 1 秒、写回原 URI、再次完整解码验证、删除备份。写回或最终验证失败时会立即尝试用缓存备份恢复，并验证恢复结果。临时结果验证成功前不会删除、清空或覆盖原文件。
 
 ## 已知限制
 
-- 仅支持 AAC 编码的 M4A 文件，不支持 MP3、FLAC、Opus、DRM 或损坏文件。
-- 裁剪点会落在删除时长之后的首个可用 AAC 采样边界，通常有几十毫秒级差异。
+- 裁剪点会落在删除时长之后的首个可用压缩帧或音频采样边界，通常有几十毫秒级差异。
+- 流复制和转码只保留音频内容，不承诺保留封面、章节、歌词、ID3 或其他容器元数据。
+- MP3 无损帧复制结果不保留原文件的 ID3/Xing 头；常规播放和解码可用，但部分播放器对 VBR 时长的估算可能有差异。
+- 转码格式会产生一次 AAC 有损编码；AAC/M4A 和 MP3 流复制不会产生额外音质损失。
 - 部分云盘或只读文档提供方不支持覆盖原 URI，此时只能另存为新文件。
 - 页面旋转和应用切换不会中断当前任务；系统强制结束应用进程时，未完成任务不会自动恢复。
 - Debug APK 使用 Android SDK 调试签名，适合直接安装和个人使用；正式商店发布应改用独立发行密钥。
@@ -46,23 +51,16 @@ app/build/outputs/apk/debug/app-debug.apk
 
 Windows 上若工程父目录含中文字符，部分 Gradle Test Worker 版本会错误编码测试类路径。`scripts/sync.ps1` 会自动建立临时 ASCII 盘符映射后构建；也可手动用 `subst` 映射后运行上述命令，源码位置不会改变。
 
-仪器测试使用项目内 6 秒 AAC-LC/M4A 测试音频，重复验证另存为和替换原文件流程，包括临时文件完整解码、写回顺序、最终文件完整解码及缓存备份清理。
+仪器测试使用项目内 6 秒 M4A、MP3 和 WAV 测试音频，验证 M4A 另存、安全替换、MP3 无损帧裁剪、WAV 转 M4A、格式识别，以及 VIEW/EDIT/SEND 系统入口。媒体输出均执行完整解码和时长误差校验。
 
 ### 实际验证结果
 
-2026-07-25 已实际运行并通过：
+2026-07-25 v1.1.0 本地已实际运行并通过：
 
 - JVM 单元测试 7/7：时间转换、输入校验和裁剪后时长计算。
 - Android Lint：通过，无报错。
 - Debug APK 和仪器测试 APK：编译成功。
-- Android API 35 模拟器仪器测试 2/2：6 秒 AAC-LC/M4A 删除开头 2 秒后另存为新文件，以及按安全顺序替换原文件；两个结果均完成解码和时长校验。
-- GitHub Actions 记录：[Android quality #30157511112](https://github.com/qiontoo/m4a-trimmer-android/actions/runs/30157511112)。
-
-本地 Debug APK SHA-256：
-
-```text
-E658DD8DA8D66F2B184AB96E182EA01998C86E0B048F3F5D21CDDE7238E0F7AC
-```
+- GitHub Actions API 35 仪器测试将在每次推送时运行；发布说明记录对应 Run 和最终 APK SHA-256。
 
 ## 同步
 

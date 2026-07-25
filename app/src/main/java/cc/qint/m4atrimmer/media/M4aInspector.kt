@@ -4,10 +4,12 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaCodecList
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import cc.qint.m4atrimmer.model.AudioInfo
+import cc.qint.m4atrimmer.model.AudioProcessingKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -19,35 +21,39 @@ class M4aInspector(private val resolver: ContentResolver) {
         val metadata = queryMetadata(uri)
         val extension = metadata.name.substringAfterLast('.', missingDelimiterValue = "")
             .lowercase(Locale.ROOT)
-        if (extension != "m4a") {
-            throw ProcessingException("请选择扩展名为 .m4a 的 AAC 音频文件")
-        }
-
         val extractor = MediaExtractor()
         try {
             extractor.setSource(resolver, uri)
-            val track = extractor.findAacTrack()
+            val track = extractor.findAudioTrack()
             val format = extractor.getTrackFormat(track.index)
             val durationUs = format.getLongOrZero(MediaFormat.KEY_DURATION)
             if (durationUs <= 0L) throw ProcessingException("无法读取音频总时长")
 
-            val replacement = checkReplacementSupport(uri, grantedFlags)
+            val profile = profileFor(track.mimeType, extension, format)
+            val replacement = if (profile.canKeepOriginalExtension) {
+                checkReplacementSupport(uri, grantedFlags)
+            } else {
+                false to "该格式裁剪后需转为 M4A/AAC，只能另存为新文件"
+            }
             AudioInfo(
                 uri = uri,
                 displayName = metadata.name,
                 sizeBytes = metadata.size,
                 durationUs = durationUs,
                 mimeType = track.mimeType,
-                codecLabel = "AAC（无损流复制）",
+                codecLabel = profile.codecLabel,
                 sampleRate = format.getIntOrNull(MediaFormat.KEY_SAMPLE_RATE),
                 channelCount = format.getIntOrNull(MediaFormat.KEY_CHANNEL_COUNT),
+                processingKind = profile.processingKind,
+                outputExtension = profile.outputExtension,
+                outputMimeType = profile.outputMimeType,
                 canReplace = replacement.first,
                 replaceUnavailableReason = replacement.second,
             )
         } catch (error: ProcessingException) {
             throw error
         } catch (error: Exception) {
-            throw ProcessingException("无法读取该 M4A 文件：${error.readableMessage()}", error)
+            throw ProcessingException("无法读取该音频文件：${error.readableMessage()}", error)
         } finally {
             extractor.release()
         }
@@ -65,7 +71,50 @@ class M4aInspector(private val resolver: ContentResolver) {
                     if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex)
                 }
             }
-        return Metadata(name ?: "未命名音频.m4a", size)
+        return Metadata(name ?: "未命名音频", size)
+    }
+
+    private fun profileFor(mimeType: String, extension: String, format: MediaFormat): AudioProfile =
+        when (mimeType) {
+            "audio/mp4a-latm", "audio/aac" -> AudioProfile(
+                processingKind = AudioProcessingKind.AAC_STREAM_COPY,
+                outputExtension = "m4a",
+                outputMimeType = "audio/mp4",
+                codecLabel = "AAC（无损流复制）",
+                canKeepOriginalExtension = extension in setOf("m4a", "m4b"),
+            )
+            "audio/mpeg" -> AudioProfile(
+                processingKind = AudioProcessingKind.MP3_STREAM_COPY,
+                outputExtension = "mp3",
+                outputMimeType = "audio/mpeg",
+                codecLabel = "MP3（无损帧复制）",
+                canKeepOriginalExtension = extension == "mp3",
+            )
+            else -> {
+                val decoder = runCatching {
+                    MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
+                }.getOrNull()
+                if (decoder == null) {
+                    throw ProcessingException("系统没有可用的 ${codecName(mimeType)} 解码器")
+                }
+                AudioProfile(
+                    processingKind = AudioProcessingKind.TRANSCODE_TO_M4A,
+                    outputExtension = "m4a",
+                    outputMimeType = "audio/mp4",
+                    codecLabel = "${codecName(mimeType)}（转为 AAC）",
+                    canKeepOriginalExtension = false,
+                )
+            }
+        }
+
+    private fun codecName(mimeType: String): String = when (mimeType) {
+        "audio/flac" -> "FLAC"
+        "audio/raw", "audio/wav", "audio/x-wav" -> "WAV/PCM"
+        "audio/vorbis" -> "Vorbis"
+        "audio/opus" -> "Opus"
+        "audio/amr-wb" -> "AMR-WB"
+        "audio/3gpp", "audio/amr" -> "AMR-NB"
+        else -> mimeType.removePrefix("audio/").uppercase(Locale.ROOT)
     }
 
     private fun checkReplacementSupport(uri: Uri, selectionFlags: Int): Pair<Boolean, String?> {
@@ -98,6 +147,14 @@ class M4aInspector(private val resolver: ContentResolver) {
     }
 
     private data class Metadata(val name: String, val size: Long?)
+
+    private data class AudioProfile(
+        val processingKind: AudioProcessingKind,
+        val outputExtension: String,
+        val outputMimeType: String,
+        val codecLabel: String,
+        val canKeepOriginalExtension: Boolean,
+    )
 }
 
 internal fun Throwable.readableMessage(): String = when (this) {

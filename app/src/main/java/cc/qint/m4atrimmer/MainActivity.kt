@@ -2,6 +2,7 @@ package cc.qint.m4atrimmer
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -15,6 +16,7 @@ import cc.qint.m4atrimmer.ui.theme.M4ATrimmerTheme
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private var pendingOutputName: String = "裁剪结果.m4a"
+    private var pendingOutputMimeType: String = "audio/mp4"
 
     private val openDocument = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode != RESULT_OK) return@registerForActivityResult
@@ -36,31 +38,46 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingOutputName = savedInstanceState?.getString(STATE_OUTPUT_NAME) ?: pendingOutputName
+        pendingOutputMimeType = savedInstanceState?.getString(STATE_OUTPUT_MIME) ?: pendingOutputMimeType
         setContent {
             M4ATrimmerTheme {
                 TrimmerScreen(
                     viewModel = viewModel,
                     onChooseFile = ::launchOpenDocument,
                     onChooseDestination = ::launchCreateDocument,
-                    onPlay = { uri -> openExternal(Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "audio/mp4")
+                    onPlay = { uri, mimeType -> openExternal(Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, mimeType)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }) },
-                    onShare = { uri -> openExternal(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "audio/mp4"
+                    onShare = { uri, mimeType -> openExternal(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = mimeType
                         putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = android.content.ClipData.newRawUri("裁剪后的音频", uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }, "分享裁剪后的音频")) },
                 )
             }
         }
+        handleIncomingIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STATE_OUTPUT_NAME, pendingOutputName)
+        outState.putString(STATE_OUTPUT_MIME, pendingOutputMimeType)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     private fun launchOpenDocument() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/mp4", "audio/x-m4a", "audio/aac"))
+            type = "*/*"
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
@@ -70,11 +87,12 @@ class MainActivity : ComponentActivity() {
         openDocument.launch(intent)
     }
 
-    private fun launchCreateDocument(outputName: String) {
+    private fun launchCreateDocument(outputName: String, outputMimeType: String) {
         pendingOutputName = outputName
+        pendingOutputMimeType = outputMimeType
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "audio/mp4"
+            type = pendingOutputMimeType
             putExtra(Intent.EXTRA_TITLE, outputName)
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -85,6 +103,23 @@ class MainActivity : ComponentActivity() {
         createDocument.launch(intent)
     }
 
+    private fun handleIncomingIntent(incoming: Intent) {
+        val uri = when (incoming.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> incoming.data
+            Intent.ACTION_SEND -> incoming.streamUri()
+            else -> null
+        } ?: return
+        viewModel.selectAudio(uri, incoming.flags)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun Intent.streamUri(): Uri? =
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            getParcelableExtra(Intent.EXTRA_STREAM)
+        } ?: clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+
     private fun openExternal(intent: Intent) {
         try {
             startActivity(intent)
@@ -93,5 +128,10 @@ class MainActivity : ComponentActivity() {
         } catch (error: Exception) {
             Toast.makeText(this, "无法打开系统应用：${error.localizedMessage}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private companion object {
+        const val STATE_OUTPUT_NAME = "output_name"
+        const val STATE_OUTPUT_MIME = "output_mime"
     }
 }

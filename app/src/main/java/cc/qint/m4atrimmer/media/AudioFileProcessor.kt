@@ -1,11 +1,13 @@
 package cc.qint.m4atrimmer.media
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import cc.qint.m4atrimmer.model.ProcessProgress
 import cc.qint.m4atrimmer.model.ProcessResult
 import cc.qint.m4atrimmer.model.ProcessingStage
+import cc.qint.m4atrimmer.model.AudioInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,23 +20,29 @@ import java.io.FileOutputStream
 class AudioFileProcessor(
     private val resolver: ContentResolver,
     private val cacheDir: File,
-    private val trimmer: M4aTrimmer = M4aTrimmer(resolver),
+    context: Context,
+    private val trimmer: AudioTrimmer = AudioTrimmer(resolver, context),
     private val verifier: AudioVerifier = AudioVerifier(resolver),
 ) {
     suspend fun saveAsNew(
-        sourceUri: Uri,
+        audioInfo: AudioInfo,
         destinationUri: Uri,
         outputName: String,
         removeDurationUs: Long,
         expectedDurationUs: Long,
         onProgress: (ProcessProgress) -> Unit,
     ): ProcessResult = withContext(Dispatchers.IO) {
-        val temp = File.createTempFile("trimmed-", ".m4a", cacheDir)
+        val temp = File.createTempFile("trimmed-", ".${audioInfo.outputExtension}", cacheDir)
         var completed = false
         try {
             onProgress(ProcessProgress(ProcessingStage.PREPARING, null))
             onProgress(ProcessProgress(ProcessingStage.TRIMMING, 0f))
-            trimmer.trim(sourceUri, temp, removeDurationUs) { fraction ->
+            trimmer.trim(
+                audioInfo.uri,
+                temp,
+                audioInfo.processingKind,
+                removeDurationUs,
+            ) { fraction ->
                 onProgress(ProcessProgress(ProcessingStage.TRIMMING, fraction))
             }
 
@@ -49,7 +57,13 @@ class AudioFileProcessor(
             onProgress(ProcessProgress(ProcessingStage.VERIFYING_FINAL, null))
             val finalVerification = verifier.verify(destinationUri, expectedDurationUs)
             completed = true
-            ProcessResult(destinationUri, outputName, finalVerification.durationUs, false)
+            ProcessResult(
+                destinationUri,
+                outputName,
+                finalVerification.durationUs,
+                audioInfo.outputMimeType,
+                false,
+            )
         } catch (error: Exception) {
             if (!completed) runCatching { resolver.delete(destinationUri, null, null) }
             if (error is ProcessingException) throw error
@@ -60,25 +74,29 @@ class AudioFileProcessor(
     }
 
     suspend fun replaceOriginal(
-        sourceUri: Uri,
-        sourceName: String,
+        audioInfo: AudioInfo,
         originalDurationUs: Long,
         removeDurationUs: Long,
         expectedDurationUs: Long,
         onProgress: (ProcessProgress) -> Unit,
     ): ProcessResult = withContext(Dispatchers.IO) {
-        val backup = File.createTempFile("original-backup-", ".m4a", cacheDir)
-        val temp = File.createTempFile("trimmed-", ".m4a", cacheDir)
+        val backup = File.createTempFile("original-backup-", ".${audioInfo.outputExtension}", cacheDir)
+        val temp = File.createTempFile("trimmed-", ".${audioInfo.outputExtension}", cacheDir)
         var finalVerified = false
         var originalTouched = false
         try {
             onProgress(ProcessProgress(ProcessingStage.BACKING_UP, 0f))
-            copyUriToFile(sourceUri, backup) { fraction ->
+            copyUriToFile(audioInfo.uri, backup) { fraction ->
                 onProgress(ProcessProgress(ProcessingStage.BACKING_UP, fraction))
             }
 
             onProgress(ProcessProgress(ProcessingStage.TRIMMING, 0f))
-            trimmer.trim(backup, temp, removeDurationUs) { fraction ->
+            trimmer.trim(
+                backup,
+                temp,
+                audioInfo.processingKind,
+                removeDurationUs,
+            ) { fraction ->
                 onProgress(ProcessProgress(ProcessingStage.TRIMMING, fraction))
             }
             onProgress(ProcessProgress(ProcessingStage.VERIFYING_TEMP, null))
@@ -90,19 +108,25 @@ class AudioFileProcessor(
             withContext(NonCancellable) {
                 try {
                     originalTouched = true
-                    copyFileToUri(temp, sourceUri, cancellable = false) { fraction ->
+                    copyFileToUri(temp, audioInfo.uri, cancellable = false) { fraction ->
                         onProgress(ProcessProgress(ProcessingStage.WRITING_ORIGINAL, fraction))
                     }
                     onProgress(ProcessProgress(ProcessingStage.VERIFYING_FINAL, null))
-                    val finalVerification = verifier.verify(sourceUri, expectedDurationUs)
+                    val finalVerification = verifier.verify(audioInfo.uri, expectedDurationUs)
                     finalVerified = true
                     backup.delete()
-                    ProcessResult(sourceUri, sourceName, finalVerification.durationUs, true)
+                    ProcessResult(
+                        audioInfo.uri,
+                        audioInfo.displayName,
+                        finalVerification.durationUs,
+                        audioInfo.outputMimeType,
+                        true,
+                    )
                 } catch (writeError: Exception) {
                     onProgress(ProcessProgress(ProcessingStage.RESTORING, null))
                     val restoreError = runCatching {
-                        copyFileToUri(backup, sourceUri, cancellable = false) { }
-                        verifier.verify(sourceUri, originalDurationUs)
+                        copyFileToUri(backup, audioInfo.uri, cancellable = false) { }
+                        verifier.verify(audioInfo.uri, originalDurationUs)
                     }.exceptionOrNull()
                     if (restoreError == null) {
                         backup.delete()

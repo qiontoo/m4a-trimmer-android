@@ -58,7 +58,7 @@ class TimeInputValidatorTest {
     @Test
     fun rejectsMissingAndNonNumericValues() {
         assertEquals(
-            TimeValidation.Invalid("请先选择 M4A 音频文件"),
+            TimeValidation.Invalid("请先选择音频文件"),
             TimeInputValidator.validate(TimeInput("0", "1", "0"), null),
         )
         assertEquals(

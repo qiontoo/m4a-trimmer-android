@@ -41,7 +41,7 @@ object TimeInputValidator {
         }
 
         if (removeUs <= 0L) return TimeValidation.Invalid("删除时长必须大于 0 秒")
-        if (totalDurationUs == null) return TimeValidation.Invalid("请先选择 M4A 音频文件")
+        if (totalDurationUs == null) return TimeValidation.Invalid("请先选择音频文件")
         if (removeUs >= totalDurationUs) {
             return TimeValidation.Invalid("删除时长必须小于音频总时长")
         }

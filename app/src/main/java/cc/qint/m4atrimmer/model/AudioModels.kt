@@ -11,9 +11,18 @@ data class AudioInfo(
     val codecLabel: String,
     val sampleRate: Int?,
     val channelCount: Int?,
+    val processingKind: AudioProcessingKind,
+    val outputExtension: String,
+    val outputMimeType: String,
     val canReplace: Boolean,
     val replaceUnavailableReason: String? = null,
 )
+
+enum class AudioProcessingKind {
+    AAC_STREAM_COPY,
+    MP3_STREAM_COPY,
+    TRANSCODE_TO_M4A,
+}
 
 enum class OutputMode {
     SAVE_NEW,
@@ -23,7 +32,7 @@ enum class OutputMode {
 enum class ProcessingStage(val label: String, val cancellable: Boolean) {
     PREPARING("正在准备文件", true),
     BACKING_UP("正在备份原文件", true),
-    TRIMMING("正在复制 AAC 音频流", true),
+    TRIMMING("正在裁剪音频", true),
     VERIFYING_TEMP("正在完整解码验证结果", true),
     WRITING_OUTPUT("正在写入新文件", true),
     WRITING_ORIGINAL("正在安全写回原文件", false),
@@ -40,6 +49,7 @@ data class ProcessResult(
     val outputUri: Uri,
     val outputName: String,
     val durationUs: Long,
+    val outputMimeType: String,
     val replacedOriginal: Boolean,
 )
 

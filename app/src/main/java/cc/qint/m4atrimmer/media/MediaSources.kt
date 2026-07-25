@@ -15,25 +15,25 @@ internal fun MediaExtractor.setSource(file: File) {
     setDataSource(file.absolutePath)
 }
 
-internal data class AacTrack(
+internal data class AudioTrack(
     val index: Int,
     val mimeType: String,
     val durationUs: Long,
 )
 
-internal fun MediaExtractor.findAacTrack(): AacTrack {
+internal fun MediaExtractor.findAudioTrack(): AudioTrack {
     for (index in 0 until trackCount) {
         val format = getTrackFormat(index)
         val mime = format.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
-        if (mime == "audio/mp4a-latm" || mime == "audio/aac") {
-            return AacTrack(
+        if (mime.startsWith("audio/")) {
+            return AudioTrack(
                 index = index,
                 mimeType = mime,
                 durationUs = format.getLongOrZero(android.media.MediaFormat.KEY_DURATION),
             )
         }
     }
-    throw ProcessingException("文件中没有找到受支持的 AAC 音频轨道")
+    throw ProcessingException("文件中没有找到音频轨道")
 }
 
 internal fun android.media.MediaFormat.getLongOrZero(key: String): Long =

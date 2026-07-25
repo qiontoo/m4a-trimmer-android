@@ -42,7 +42,7 @@ data class TrimmerUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val resolver = application.contentResolver
     private val inspector = M4aInspector(resolver)
-    private val processor = AudioFileProcessor(resolver, application.cacheDir)
+    private val processor = AudioFileProcessor(resolver, application.cacheDir, application)
 
     private val _state = MutableStateFlow(TrimmerUiState())
     val state: StateFlow<TrimmerUiState> = _state.asStateFlow()
@@ -102,7 +102,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val valid = current.validation as? TimeValidation.Valid ?: return
         runProcess {
             processor.saveAsNew(
-                sourceUri = info.uri,
+                audioInfo = info,
                 destinationUri = destinationUri,
                 outputName = outputName,
                 removeDurationUs = valid.removeDurationUs,
@@ -122,8 +122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val valid = current.validation as? TimeValidation.Valid ?: return
         runProcess {
             processor.replaceOriginal(
-                sourceUri = info.uri,
-                sourceName = info.displayName,
+                audioInfo = info,
                 originalDurationUs = info.durationUs,
                 removeDurationUs = valid.removeDurationUs,
                 expectedDurationUs = valid.remainingDurationUs,

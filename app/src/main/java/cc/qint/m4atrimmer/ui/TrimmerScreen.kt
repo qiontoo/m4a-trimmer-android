@@ -59,9 +59,9 @@ import java.util.Locale
 fun TrimmerScreen(
     viewModel: MainViewModel,
     onChooseFile: () -> Unit,
-    onChooseDestination: (String) -> Unit,
-    onPlay: (android.net.Uri) -> Unit,
-    onShare: (android.net.Uri) -> Unit,
+    onChooseDestination: (String, String) -> Unit,
+    onPlay: (android.net.Uri, String) -> Unit,
+    onShare: (android.net.Uri, String) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var showReplaceConfirmation by remember { mutableStateOf(false) }
@@ -86,7 +86,7 @@ fun TrimmerScreen(
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("M4A 音频裁剪") }) },
+        topBar = { TopAppBar(title = { Text("音频裁剪") }) },
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
@@ -107,7 +107,7 @@ fun TrimmerScreen(
                         Icon(Icons.Default.FolderOpen, contentDescription = null)
                     }
                     Spacer(Modifier.size(8.dp))
-                    Text(if (state.audioInfo == null) "选择 M4A 音频" else "重新选择音频")
+                    Text(if (state.audioInfo == null) "选择音频" else "重新选择音频")
                 }
             }
 
@@ -222,7 +222,7 @@ fun TrimmerScreen(
                         onClick = {
                             val info = state.audioInfo ?: return@Button
                             if (state.outputMode == OutputMode.SAVE_NEW) {
-                                onChooseDestination(defaultOutputName(info.displayName))
+                                onChooseDestination(defaultOutputName(info), info.outputMimeType)
                             } else {
                                 showReplaceConfirmation = true
                             }
@@ -250,7 +250,7 @@ fun TrimmerScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         OutlinedButton(
-                            onClick = { onPlay(result.outputUri) },
+                            onClick = { onPlay(result.outputUri, result.outputMimeType) },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
@@ -258,7 +258,7 @@ fun TrimmerScreen(
                             Text("播放")
                         }
                         OutlinedButton(
-                            onClick = { onShare(result.outputUri) },
+                            onClick = { onShare(result.outputUri, result.outputMimeType) },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null)
@@ -357,9 +357,9 @@ private fun MessagePanel(message: UiMessage) {
     }
 }
 
-private fun defaultOutputName(inputName: String): String {
-    val base = inputName.substringBeforeLast('.', inputName).ifBlank { "音频" }
-    return "${base}_裁剪.m4a"
+private fun defaultOutputName(info: AudioInfo): String {
+    val base = info.displayName.substringBeforeLast('.', info.displayName).ifBlank { "音频" }
+    return "${base}_裁剪.${info.outputExtension}"
 }
 
 private fun formatFileSize(bytes: Long?): String {
