@@ -68,7 +68,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         audioInfo = info,
-                        outputMode = if (info.canReplace) it.outputMode else OutputMode.SAVE_NEW,
+                        outputMode = OutputMode.SAVE_NEW,
                         isInspecting = false,
                         message = null,
                     )
@@ -147,6 +147,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val result = block()
                 _state.update {
                     it.copy(
+                        audioInfo = if (result.replacedOriginal) {
+                            it.audioInfo?.copy(durationUs = result.durationUs, sizeBytes = null)
+                        } else {
+                            it.audioInfo
+                        },
                         progress = null,
                         result = result,
                         message = UiMessage.Success(
