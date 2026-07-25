@@ -1,0 +1,4 @@
+#!/bin/sh
+
+# Keep the GitHub project synchronized after each successful local commit.
+git push origin HEAD:main
